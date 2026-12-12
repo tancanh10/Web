@@ -676,6 +676,9 @@
                         <i class="fa-solid fa-cart-shopping text-brand-600"></i> Danh Sách Mua
                     </h3>
                     <div class="flex flex-wrap gap-2">
+                    <button id="deleteSelectedProcurementButton" type="button" onclick="deleteSelectedProcurementItems()" aria-label="Xóa linh kiện đã chọn" title="Xóa linh kiện đã chọn" disabled class="tab-action-button bg-rose-100 text-rose-700 disabled:cursor-not-allowed disabled:opacity-50">
+                        <i class="fa-solid fa-trash" aria-hidden="true"></i><span id="deleteSelectedProcurementLabel">Xóa đã chọn</span>
+                    </button>
                     <button type="button" onclick="openSelectFromInventoryModal()" aria-label="Thêm linh kiện vào danh sách mua" title="Thêm linh kiện vào danh sách mua" class="tab-action-button bg-brand-600 hover:bg-brand-700 text-white shadow-md shadow-brand-500/20 transition-all">
                         <i class="fi fi-rs-plus" aria-hidden="true"></i>
                     </button>
@@ -698,6 +701,7 @@
                     <table class="w-full text-left border-collapse">
                         <thead>
                             <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                                <th class="py-3.5 px-2 w-10 text-center"><input type="checkbox" id="selectAllProcurement" onchange="toggleSelectAllProcurement(this)" aria-label="Chọn tất cả linh kiện trong danh sách mua" class="rounded border-slate-300 text-brand-600"></th>
                                 <th class="py-3.5 px-4 w-12 text-center">STT</th>
                                 <th class="py-3.5 px-4 w-12">Hình</th>
                                 <th class="py-3.5 px-4">Tên Linh Kiện</th>

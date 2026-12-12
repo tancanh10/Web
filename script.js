@@ -4317,7 +4317,7 @@ function renderBOMProducts() {
         let itemsListHtml = '';
 
         prod.items.forEach(bItem => {
-            const comp = inventoryData.find(i => i.id === bItem.componentId);
+            const comp = inventoryData.find(i => String(i.id) === String(bItem.componentId));
             const name = comp ? comp.name : 'Linh kiện đã xóa';
             const price = comp ? comp.price : 0;
             const subtotal = price * bItem.qtyRequired;
@@ -4431,7 +4431,7 @@ function calculateBOMRequirements() {
     currentBOMCalcResults = [];
 
     prod.items.forEach((item, index) => {
-        const comp = inventoryData.find(i => i.id === item.componentId);
+        const comp = inventoryData.find(i => String(i.id) === String(item.componentId));
         if (!comp) return;
 
         const qtyNeeded = item.qtyRequired * multiplier;
@@ -4468,7 +4468,7 @@ function addMissingBOMToProcurement() {
             if (existing) {
                 existing.qtyToBuy += res.qtyToBuy;
             } else {
-                const comp = inventoryData.find(i => i.id === res.componentId);
+                const comp = inventoryData.find(i => String(i.id) === String(res.componentId));
                 procurementList.push({
                     componentId: res.componentId,
                     qtyToBuy: res.qtyToBuy,
@@ -4519,7 +4519,19 @@ function closeBOMModal() {
 }
 
 function isMeterUnit(unit) {
-    return String(unit || '').trim().toLocaleLowerCase('vi') === 'm';
+    const unitLabel = String(unit || '').trim().toLocaleLowerCase('vi').split(/[\s(/,]/)[0];
+    const normalized = unitLabel
+        .toLocaleLowerCase('vi')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z]/g, '');
+    return ['m', 'met', 'meter', 'meters', 'metre', 'metres'].includes(normalized);
+}
+
+function parseQuantityInput(value) {
+    const text = String(value ?? '').trim().replace(/\s/g, '');
+    if (!/^(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(text)) return NaN;
+    return Number(text.replace(',', '.'));
 }
 
 function isValidBOMQuantity(quantity, unit) {
@@ -4530,8 +4542,8 @@ function configureBOMQuantityInput(row, componentId) {
     const component = inventoryData.find(item => String(item.id) === String(componentId));
     const quantityInput = row.querySelector('.bom-qty-input');
     const allowsFraction = isMeterUnit(component?.unit);
-    quantityInput.min = allowsFraction ? '0.000001' : '1';
-    quantityInput.step = allowsFraction ? 'any' : '1';
+    quantityInput.inputMode = 'decimal';
+    quantityInput.placeholder = allowsFraction ? '0.5' : 'SL';
 }
 
 function addBOMRow(selectedCompId = '', qty = 1) {
@@ -4557,7 +4569,7 @@ function addBOMRow(selectedCompId = '', qty = 1) {
                 <p class="bom-component-match-count px-3 py-2 text-[10px] text-slate-400" aria-live="polite"></p>
             </div>
         </div>
-        <input type="number" min="1" step="1" value="${qty}" class="bom-qty-input w-20 p-2 border border-slate-200 rounded-lg text-xs text-center" placeholder="SL">
+        <input type="text" inputmode="decimal" value="${qty}" class="bom-qty-input w-20 p-2 border border-slate-200 rounded-lg text-xs text-center" placeholder="SL" aria-label="Số lượng định mức">
         <button type="button" onclick="document.getElementById('bom-row-${rowId}').remove()" class="text-slate-400 hover:text-red-500 p-2">
             <i class="fa-solid fa-trash"></i>
         </button>
@@ -4669,7 +4681,7 @@ function saveBOMProduct() {
 
     itemRows.forEach(row => {
         const compId = row.querySelector('.bom-comp-select').value;
-        const qty = Number(row.querySelector('.bom-qty-input').value);
+        const qty = parseQuantityInput(row.querySelector('.bom-qty-input').value);
         if (compId) {
             const component = inventoryData.find(item => String(item.id) === String(compId));
             if (!component || !isValidBOMQuantity(qty, component.unit)) {
@@ -5517,14 +5529,20 @@ function printTransactionReceipt() {
     }
 }
 // ================= TAB 4: DANH SÁCH MUA HÀNG =================
+const selectedProcurementComponentIds = new Set();
+
 function renderProcurement() {
     const tbody = document.getElementById('procurementTableBody');
     if (!tbody) return;
     tbody.innerHTML = '';
+    const activeComponentIds = new Set(procurementList.map(item => String(item.componentId)));
+    selectedProcurementComponentIds.forEach(id => {
+        if (!activeComponentIds.has(id)) selectedProcurementComponentIds.delete(id);
+    });
     let grandTotal = 0;
 
     procurementList.forEach((pItem, index) => {
-        const comp = inventoryData.find(i => i.id === pItem.componentId);
+        const comp = inventoryData.find(i => String(i.id) === String(pItem.componentId));
         const name = comp ? comp.name : 'Linh kiện chưa xác định';
         const unit = comp ? comp.unit : 'pcs';
         const currentStock = comp ? comp.qty : 0;
@@ -5537,13 +5555,14 @@ function renderProcurement() {
         const tr = document.createElement('tr');
         tr.className = "hover:bg-slate-50";
         tr.innerHTML = `
+            <td class="py-3 px-2 text-center"><input type="checkbox" class="procurement-row-checkbox rounded border-slate-300 text-brand-600" value="${escapeHtml(String(pItem.componentId))}" onchange="toggleProcurementSelection(this.value, this.checked)" ${selectedProcurementComponentIds.has(String(pItem.componentId)) ? 'checked' : ''} aria-label="Chọn ${escapeHtml(name)}"></td>
             <td class="py-3 px-4 text-center text-slate-400 font-medium">${index + 1}</td>
             <td class="py-3 px-4"><img src="${imgUrl || DEFAULT_IMG}" class="w-8 h-8 rounded border object-cover"></td>
             <td class="py-3 px-4 font-semibold text-slate-800">${escapeHtml(name)}</td>
             <td class="py-3 px-4 text-center text-slate-500">${escapeHtml(unit)}</td>
             <td class="py-3 px-4 text-right font-medium text-slate-600">${currentStock}</td>
             <td class="py-3 px-4 text-center">
-                <input type="number" min="${isMeterUnit(unit) ? '0.000001' : '1'}" step="${isMeterUnit(unit) ? 'any' : '1'}" value="${pItem.qtyToBuy}" onchange="updateProcurementQty(${pItem.componentId}, this.value)" class="w-20 p-1.5 border border-slate-200 rounded text-center font-bold">
+                <input type="text" inputmode="decimal" value="${pItem.qtyToBuy}" onchange="updateProcurementQty(${pItem.componentId}, this.value)" class="w-20 p-1.5 border border-slate-200 rounded text-center font-bold" aria-label="Số lượng cần mua">
             </td>
             <td class="py-3 px-4 text-right">
                 <input type="text" value="${formatNumber(pItem.price)}" oninput="formatInputCurrency(this)" onchange="updateProcurementPrice(${pItem.componentId}, this.value)" class="w-28 p-1.5 border border-slate-200 rounded text-right">
@@ -5559,13 +5578,14 @@ function renderProcurement() {
 
     const grandTotalElem = document.getElementById('procurementGrandTotal');
     if (grandTotalElem) grandTotalElem.textContent = formatCurrency(grandTotal);
+    syncProcurementSelectionControls();
 }
 
 function updateProcurementQty(compId, val) {
     const item = procurementList.find(p => String(p.componentId) === String(compId));
     if (item) {
         const component = inventoryData.find(candidate => String(candidate.id) === String(compId));
-        const quantity = Number(val);
+        const quantity = parseQuantityInput(val);
         if (!isValidBOMQuantity(quantity, component?.unit)) {
             notifyFailure(`Số lượng cần mua phải là số dương${isMeterUnit(component?.unit) ? '' : ' nguyên'}.`);
             renderProcurement();
@@ -5579,7 +5599,7 @@ function updateProcurementQty(compId, val) {
 }
 
 function updateProcurementPrice(compId, val) {
-    const item = procurementList.find(p => p.componentId === compId);
+    const item = procurementList.find(p => String(p.componentId) === String(compId));
     if (item) {
         item.price = parseCurrencyNumber(val);
         saveStateToStorage();
@@ -5589,10 +5609,55 @@ function updateProcurementPrice(compId, val) {
 }
 
 function removeProcurementItem(compId) {
-    procurementList = procurementList.filter(p => p.componentId !== compId);
+    procurementList = procurementList.filter(p => String(p.componentId) !== String(compId));
+    selectedProcurementComponentIds.delete(String(compId));
     saveStateToStorage();
     renderProcurement();
     notifySuccess('Xóa vật tư khỏi danh sách mua thành công.');
+}
+
+function syncProcurementSelectionControls() {
+    const masterCheckbox = document.getElementById('selectAllProcurement');
+    const deleteButton = document.getElementById('deleteSelectedProcurementButton');
+    const deleteLabel = document.getElementById('deleteSelectedProcurementLabel');
+    const rowCheckboxes = document.querySelectorAll('.procurement-row-checkbox');
+    const selectedCount = selectedProcurementComponentIds.size;
+    if (masterCheckbox) {
+        masterCheckbox.checked = rowCheckboxes.length > 0 && selectedCount === rowCheckboxes.length;
+        masterCheckbox.indeterminate = selectedCount > 0 && selectedCount < rowCheckboxes.length;
+        masterCheckbox.disabled = rowCheckboxes.length === 0;
+    }
+    if (deleteButton) deleteButton.disabled = selectedCount === 0;
+    if (deleteLabel) deleteLabel.textContent = selectedCount ? `Xóa đã chọn (${selectedCount})` : 'Xóa đã chọn';
+}
+
+function toggleProcurementSelection(componentId, selected) {
+    if (selected) selectedProcurementComponentIds.add(String(componentId));
+    else selectedProcurementComponentIds.delete(String(componentId));
+    syncProcurementSelectionControls();
+}
+
+function toggleSelectAllProcurement(masterCheckbox) {
+    selectedProcurementComponentIds.clear();
+    if (masterCheckbox.checked) {
+        procurementList.forEach(item => selectedProcurementComponentIds.add(String(item.componentId)));
+    }
+    renderProcurement();
+}
+
+function deleteSelectedProcurementItems() {
+    const selectedIds = new Set(selectedProcurementComponentIds);
+    if (!selectedIds.size) {
+        notifyFailure('Xóa linh kiện thất bại. Vui lòng tích chọn ít nhất một dòng.');
+        return;
+    }
+    if (!confirm(`Bạn có chắc muốn xóa ${selectedIds.size} linh kiện khỏi danh sách mua?`)) return;
+
+    procurementList = procurementList.filter(item => !selectedIds.has(String(item.componentId)));
+    selectedProcurementComponentIds.clear();
+    saveStateToStorage();
+    renderProcurement();
+    notifySuccess(`Đã xóa ${selectedIds.size} linh kiện khỏi danh sách mua.`);
 }
 
 // ================= MODAL TAB 4: CHỌN VẬT TƯ / SẢN PHẨM CHO DANH SÁCH MUA =================
@@ -5953,7 +6018,7 @@ function exportInventoryExcel() {
 function exportProcurementExcel() {
     let csv = "\uFEFFSTT,Tên Linh Kiện,Đơn Vị,Số Lượng Cần Mua,Đơn Giá,Thành Tiền,Link Mua\n";
     procurementList.forEach((p, idx) => {
-        const comp = inventoryData.find(i => i.id === p.componentId);
+        const comp = inventoryData.find(i => String(i.id) === String(p.componentId));
         const name = comp ? comp.name : '';
         const unit = comp ? comp.unit : '';
         const total = p.qtyToBuy * p.price;
