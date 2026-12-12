@@ -3647,7 +3647,7 @@ async function importBOMComponentsFromGoogleSheet() {
             rowsForProduct += 1;
             const componentName = String(row[componentColumn] || '').trim();
             const quantity = parseInventoryImportNumber(row[quantityColumn]);
-            if (!componentName || !Number.isInteger(quantity) || quantity < 1) {
+            if (!componentName) {
                 skipped.push(`dòng ${rowNumber}: thiếu tên linh kiện hoặc số lượng định mức không hợp lệ`);
                 return;
             }
@@ -3657,6 +3657,10 @@ async function importBOMComponentsFromGoogleSheet() {
                 skipped.push(matches.length
                     ? `dòng ${rowNumber}: tên “${componentName}” khớp nhiều vật tư trong kho`
                     : `dòng ${rowNumber}: chưa có “${componentName}” trong kho vật tư`);
+                return;
+            }
+            if (!isValidBOMQuantity(quantity, matches[0].unit)) {
+                skipped.push(`dòng ${rowNumber}: số lượng định mức không hợp lệ cho đơn vị ${matches[0].unit || 'pcs'}`);
                 return;
             }
             const componentId = String(matches[0].id);
@@ -4514,6 +4518,22 @@ function closeBOMModal() {
     document.getElementById('bomModal').classList.add('hidden');
 }
 
+function isMeterUnit(unit) {
+    return String(unit || '').trim().toLocaleLowerCase('vi') === 'm';
+}
+
+function isValidBOMQuantity(quantity, unit) {
+    return Number.isFinite(quantity) && quantity > 0 && (isMeterUnit(unit) || Number.isInteger(quantity));
+}
+
+function configureBOMQuantityInput(row, componentId) {
+    const component = inventoryData.find(item => String(item.id) === String(componentId));
+    const quantityInput = row.querySelector('.bom-qty-input');
+    const allowsFraction = isMeterUnit(component?.unit);
+    quantityInput.min = allowsFraction ? '0.000001' : '1';
+    quantityInput.step = allowsFraction ? 'any' : '1';
+}
+
 function addBOMRow(selectedCompId = '', qty = 1) {
     const container = document.getElementById('bomItemsContainer');
     const rowId = Date.now() + Math.random();
@@ -4537,13 +4557,14 @@ function addBOMRow(selectedCompId = '', qty = 1) {
                 <p class="bom-component-match-count px-3 py-2 text-[10px] text-slate-400" aria-live="polite"></p>
             </div>
         </div>
-        <input type="number" min="1" value="${qty}" class="bom-qty-input w-20 p-2 border border-slate-200 rounded-lg text-xs text-center" placeholder="SL">
+        <input type="number" min="1" step="1" value="${qty}" class="bom-qty-input w-20 p-2 border border-slate-200 rounded-lg text-xs text-center" placeholder="SL">
         <button type="button" onclick="document.getElementById('bom-row-${rowId}').remove()" class="text-slate-400 hover:text-red-500 p-2">
             <i class="fa-solid fa-trash"></i>
         </button>
     `;
     container.appendChild(row);
     row.querySelector('.bom-comp-select').dataset.selectedComponentId = String(selectedCompId);
+    configureBOMQuantityInput(row, selectedCompId);
     filterBOMComponentOptions();
 }
 
@@ -4578,6 +4599,7 @@ function selectBOMComponentOption(optionButton) {
     picker.querySelector('.bom-comp-selected-label').textContent = optionButton.dataset.componentName;
     picker.querySelector('.bom-comp-selected-label').classList.remove('text-slate-500');
     picker.querySelector('.bom-comp-selected-label').classList.add('text-slate-800');
+    configureBOMQuantityInput(picker.closest('#bomItemsContainer > div'), selectedId);
     picker.querySelector('.bom-component-picker-search').value = '';
     closeBOMComponentPickers();
     handleBOMComponentSelection(select);
@@ -4643,14 +4665,24 @@ function saveBOMProduct() {
 
     const itemRows = document.querySelectorAll('#bomItemsContainer > div');
     const items = [];
+    let invalidComponent = null;
 
     itemRows.forEach(row => {
         const compId = row.querySelector('.bom-comp-select').value;
-        const qty = parseInt(row.querySelector('.bom-qty-input').value) || 1;
+        const qty = Number(row.querySelector('.bom-qty-input').value);
         if (compId) {
+            const component = inventoryData.find(item => String(item.id) === String(compId));
+            if (!component || !isValidBOMQuantity(qty, component.unit)) {
+                invalidComponent = component || { name: 'đã chọn' };
+                return;
+            }
             items.push({ componentId: parseInt(compId), qtyRequired: qty });
         }
     });
+    if (invalidComponent) {
+        notifyFailure(`Lưu BOM thất bại. Số lượng của “${invalidComponent.name}” phải là số dương${isMeterUnit(invalidComponent.unit) ? '' : ' nguyên'}.`);
+        return;
+    }
 
     if (editId) {
         const prod = bomProducts.find(p => p.id == editId);
@@ -4831,7 +4863,7 @@ function buildProductExportPlan(projectId, productId, productQuantity) {
     product.items.forEach(bomItem => {
         const component = inventoryData.find(item => String(item.id) === String(bomItem.componentId));
         const required = Number(bomItem.qtyRequired) * productQuantity;
-        if (!component || !Number.isInteger(Number(bomItem.qtyRequired)) || Number(bomItem.qtyRequired) < 1) {
+        if (!component || !isValidBOMQuantity(Number(bomItem.qtyRequired), component.unit)) {
             components.push({ component, required, allocations: [], available: 0, isValid: false });
             return;
         }
@@ -5511,7 +5543,7 @@ function renderProcurement() {
             <td class="py-3 px-4 text-center text-slate-500">${escapeHtml(unit)}</td>
             <td class="py-3 px-4 text-right font-medium text-slate-600">${currentStock}</td>
             <td class="py-3 px-4 text-center">
-                <input type="number" min="1" value="${pItem.qtyToBuy}" onchange="updateProcurementQty(${pItem.componentId}, this.value)" class="w-20 p-1.5 border border-slate-200 rounded text-center font-bold">
+                <input type="number" min="${isMeterUnit(unit) ? '0.000001' : '1'}" step="${isMeterUnit(unit) ? 'any' : '1'}" value="${pItem.qtyToBuy}" onchange="updateProcurementQty(${pItem.componentId}, this.value)" class="w-20 p-1.5 border border-slate-200 rounded text-center font-bold">
             </td>
             <td class="py-3 px-4 text-right">
                 <input type="text" value="${formatNumber(pItem.price)}" oninput="formatInputCurrency(this)" onchange="updateProcurementPrice(${pItem.componentId}, this.value)" class="w-28 p-1.5 border border-slate-200 rounded text-right">
@@ -5530,9 +5562,16 @@ function renderProcurement() {
 }
 
 function updateProcurementQty(compId, val) {
-    const item = procurementList.find(p => p.componentId === compId);
+    const item = procurementList.find(p => String(p.componentId) === String(compId));
     if (item) {
-        item.qtyToBuy = Math.max(1, parseInt(val) || 1);
+        const component = inventoryData.find(candidate => String(candidate.id) === String(compId));
+        const quantity = Number(val);
+        if (!isValidBOMQuantity(quantity, component?.unit)) {
+            notifyFailure(`Số lượng cần mua phải là số dương${isMeterUnit(component?.unit) ? '' : ' nguyên'}.`);
+            renderProcurement();
+            return;
+        }
+        item.qtyToBuy = quantity;
         saveStateToStorage();
         renderProcurement();
         notifySuccess('Cập nhật số lượng cần mua thành công.');
