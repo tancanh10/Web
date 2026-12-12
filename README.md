@@ -23,6 +23,17 @@
 
 Không mở `index.html` trực tiếp từ ổ đĩa nữa: ứng dụng cần được phục vụ qua Netlify (hoặc máy chủ web) và cần cấu hình Supabase hợp lệ. Nếu thiếu biến môi trường, màn hình đăng nhập sẽ chỉ ra lỗi cấu hình.
 
+## Google Sheets
+
+Ứng dụng giữ cả hai cách trao đổi dữ liệu:
+
+- **Dùng tệp:** nhập kho bằng CSV/XLSX tải xuống từ Google Sheets; xuất kho hoặc danh sách mua thành CSV để mở bằng Sheets.
+- **Đồng bộ trực tiếp:** trong Kho vật tư hoặc Danh sách mua, mở **Cấu hình Google Sheets** và nhập OAuth Client ID, URL bảng tính cùng tên các trang tính. Cấu hình lưu cục bộ trên từng trình duyệt.
+
+Để bật đồng bộ trực tiếp, trong Google Cloud Console hãy bật **Google Sheets API**, cấu hình OAuth consent screen, tạo OAuth Client ID loại **Web application**, rồi thêm origin chính xác của ứng dụng (ví dụ `https://ten-site.netlify.app`) vào **Authorized JavaScript origins**. Không cần nhập Client Secret vào ứng dụng. Tài khoản Google cấp quyền phải có quyền chỉnh sửa bảng tính; OAuth cấp quyền đọc/ghi các bảng tính trong tài khoản, nhưng ứng dụng chỉ gọi API với bảng tính đã cấu hình. Ở chế độ kiểm thử OAuth, thêm tài khoản Google cần dùng vào danh sách test users; khi phát hành rộng rãi, Google có thể yêu cầu xác minh ứng dụng do quyền Sheets là scope nhạy cảm.
+
+Nhập trực tiếp đọc trang tính kho và đưa dữ liệu vào bước xem trước hiện có; dòng trùng sẽ được bỏ qua khi xác nhận nhập. Xuất trực tiếp ghi danh sách mua vào các cột A:G của trang tính đã chọn, yêu cầu xác nhận trước khi thay thế dữ liệu cũ và tạo trang tính nếu chưa tồn tại. Access token chỉ được giữ tạm trong bộ nhớ trình duyệt, không lưu vào localStorage.
+
 ## Mời thành viên và đăng nhập
 
 - Chủ sở hữu/quản trị viên dự án Supabase mời thành viên qua **Authentication → Users → Invite user**. Tài khoản chỉ được tạo bởi người có quyền quản trị Supabase; ứng dụng không cung cấp đăng ký công khai hay màn hình quản trị thành viên.

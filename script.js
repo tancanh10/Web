@@ -15,6 +15,10 @@ const STORAGE_KEY_GUIDE_CONTENT = 'naphutech_guide_content_v1';
 const STORAGE_KEY_SHARED_TODOS = 'naphutech_shared_todos_v1';
 const STORAGE_KEY_SHARED_NOTES = 'naphutech_shared_notes_v1';
 const STORAGE_KEY_WORKSPACE_MEMBERS = 'naphutech_workspace_members_v1';
+const STORAGE_KEY_GOOGLE_SHEETS_CLIENT_ID = 'naphutech_google_sheets_client_id_v1';
+const STORAGE_KEY_GOOGLE_SHEETS_SPREADSHEET_ID = 'naphutech_google_sheets_spreadsheet_id_v1';
+const STORAGE_KEY_GOOGLE_SHEETS_INVENTORY_TAB = 'naphutech_google_sheets_inventory_tab_v1';
+const STORAGE_KEY_GOOGLE_SHEETS_PROCUREMENT_TAB = 'naphutech_google_sheets_procurement_tab_v1';
 const SHARED_WORKSPACE_STORAGE_KEYS = [
     STORAGE_KEY_INV,
     STORAGE_KEY_BOM,
@@ -39,6 +43,14 @@ let authActivationPromise = null;
 let authActivationUserId = '';
 const pendingWorkspaceStorageKeys = new Set();
 let appInitialized = false;
+let googleSheetsConfig = {
+    clientId: localStorage.getItem(STORAGE_KEY_GOOGLE_SHEETS_CLIENT_ID) || '',
+    spreadsheetId: localStorage.getItem(STORAGE_KEY_GOOGLE_SHEETS_SPREADSHEET_ID) || '',
+    inventoryTab: localStorage.getItem(STORAGE_KEY_GOOGLE_SHEETS_INVENTORY_TAB) || 'Kho vật tư',
+    procurementTab: localStorage.getItem(STORAGE_KEY_GOOGLE_SHEETS_PROCUREMENT_TAB) || 'Danh sách mua'
+};
+let googleSheetsAccessToken = '';
+let googleSheetsTokenExpiresAt = 0;
 const INVENTORY_PAGE_SIZE = 5;
 const MATERIAL_CATEGORY_VALUES = ['other', 'passive', 'sensor', 'board', 'chip', 'tool'];
 let inventoryCurrentPage = 1;
@@ -1885,6 +1897,8 @@ function handleAuthenticatedSignOut() {
     currentAuthUser = null;
     activeUserName = '';
     appInitialized = false;
+    googleSheetsAccessToken = '';
+    googleSheetsTokenExpiresAt = 0;
     workspaceRealtimeChannel = null;
     window.clearTimeout(workspaceSyncTimer);
     workspaceSyncTimer = null;
@@ -1967,6 +1981,7 @@ function initializeApplication() {
 function setupTopbarInteractions() {
     document.addEventListener('click', event => {
         if (!event.target.closest('.topbar-popover-wrap')) closeTopbarPopovers();
+        if (!event.target.closest('.bom-component-picker')) closeBOMComponentPickers();
         const search = document.getElementById('globalDashboardSearch');
         if (!event.target.closest('.dashboard-search') && window.innerWidth <= 480) {
             search?.closest('.dashboard-search')?.classList.remove('is-open');
@@ -3438,6 +3453,198 @@ function closeInventoryImportModal() {
     pendingInventoryImport = [];
 }
 
+function openGoogleSheetsConfig() {
+    document.getElementById('googleSheetsClientId').value = googleSheetsConfig.clientId;
+    document.getElementById('googleSheetsSpreadsheet').value = googleSheetsConfig.spreadsheetId;
+    document.getElementById('googleSheetsInventoryTab').value = googleSheetsConfig.inventoryTab;
+    document.getElementById('googleSheetsProcurementTab').value = googleSheetsConfig.procurementTab;
+    document.getElementById('googleSheetsConfigModal').classList.remove('hidden');
+}
+
+function closeGoogleSheetsConfig() {
+    document.getElementById('googleSheetsConfigModal').classList.add('hidden');
+}
+
+function normalizeGoogleSpreadsheetId(value) {
+    const input = String(value || '').trim();
+    const urlMatch = input.match(/^(?:https?:\/\/)?docs\.google\.com\/spreadsheets\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]+)/i);
+    if (urlMatch) return urlMatch[1];
+    if (/^[A-Za-z0-9_-]{20,}$/.test(input)) return input;
+    throw new Error('Nhập URL Google Spreadsheet hợp lệ hoặc ID của bảng tính.');
+}
+
+function normalizeGoogleSheetTabName(value, label) {
+    const name = String(value || '').trim();
+    if (!name || name.length > 100 || /[\[\]*?/\\:]/.test(name)) {
+        throw new Error(`${label} không hợp lệ. Tên trang tính không được chứa : \\ / ? * [ ].`);
+    }
+    return name;
+}
+
+function saveGoogleSheetsConfig(event) {
+    event.preventDefault();
+    const clientId = document.getElementById('googleSheetsClientId').value.trim();
+    if (!/^[\w.-]+\.apps\.googleusercontent\.com$/.test(clientId)) {
+        notifyFailure('OAuth Client ID không hợp lệ. Hãy dùng Client ID loại Web application.');
+        return;
+    }
+
+    let nextConfig;
+    try {
+        nextConfig = {
+            clientId,
+            spreadsheetId: normalizeGoogleSpreadsheetId(document.getElementById('googleSheetsSpreadsheet').value),
+            inventoryTab: normalizeGoogleSheetTabName(
+                document.getElementById('googleSheetsInventoryTab').value,
+                'Trang tính kho linh kiện'
+            ),
+            procurementTab: normalizeGoogleSheetTabName(
+                document.getElementById('googleSheetsProcurementTab').value,
+                'Trang tính danh sách mua'
+            )
+        };
+        if (nextConfig.inventoryTab.toLocaleLowerCase('vi') === nextConfig.procurementTab.toLocaleLowerCase('vi')) {
+            throw new Error('Hai trang tính kho linh kiện và danh sách mua phải có tên khác nhau.');
+        }
+    } catch (error) {
+        notifyFailure(`Lưu cấu hình Google Sheets thất bại: ${error.message}`);
+        return;
+    }
+
+    try {
+        persistToLocalStorage(STORAGE_KEY_GOOGLE_SHEETS_CLIENT_ID, clientId);
+        persistToLocalStorage(STORAGE_KEY_GOOGLE_SHEETS_SPREADSHEET_ID, nextConfig.spreadsheetId);
+        persistToLocalStorage(STORAGE_KEY_GOOGLE_SHEETS_INVENTORY_TAB, nextConfig.inventoryTab);
+        persistToLocalStorage(STORAGE_KEY_GOOGLE_SHEETS_PROCUREMENT_TAB, nextConfig.procurementTab);
+    } catch {
+        return;
+    }
+
+    googleSheetsConfig = nextConfig;
+    googleSheetsAccessToken = '';
+    googleSheetsTokenExpiresAt = 0;
+    closeGoogleSheetsConfig();
+    notifySuccess('Đã lưu cấu hình Google Sheets trên trình duyệt này.');
+}
+
+function getGoogleSheetsConfigOrOpen() {
+    if (!googleSheetsConfig.clientId || !googleSheetsConfig.spreadsheetId) {
+        openGoogleSheetsConfig();
+        notifyFailure('Hãy cấu hình Google Sheets trước khi đồng bộ.');
+        return null;
+    }
+    return googleSheetsConfig;
+}
+
+async function getGoogleSheetsAccessToken() {
+    if (googleSheetsAccessToken && googleSheetsTokenExpiresAt > Date.now() + 60000) {
+        return googleSheetsAccessToken;
+    }
+    const oauth = window.google?.accounts?.oauth2;
+    if (!oauth) throw new Error('Không tải được Google Identity Services. Kiểm tra kết nối mạng rồi tải lại trang.');
+
+    return new Promise((resolve, reject) => {
+        const tokenClient = oauth.initTokenClient({
+            client_id: googleSheetsConfig.clientId,
+            scope: 'https://www.googleapis.com/auth/spreadsheets',
+            callback: response => {
+                if (response.error) {
+                    reject(new Error(response.error_description || `Google OAuth từ chối yêu cầu (${response.error}).`));
+                    return;
+                }
+                if (!response.access_token) {
+                    reject(new Error('Google OAuth không trả về access token.'));
+                    return;
+                }
+                googleSheetsAccessToken = response.access_token;
+                googleSheetsTokenExpiresAt = Date.now() + Number(response.expires_in || 3600) * 1000;
+                resolve(googleSheetsAccessToken);
+            },
+            error_callback: error => reject(new Error(`Không thể mở cửa sổ Google OAuth (${error?.type || 'unknown'}).`))
+        });
+        tokenClient.requestAccessToken({ prompt: '' });
+    });
+}
+
+async function requestGoogleSheetsApi(endpoint, accessToken, options = {}) {
+    const response = await fetch(`https://sheets.googleapis.com/v4/${endpoint}`, {
+        ...options,
+        headers: {
+            Authorization: `Bearer ${accessToken}`,
+            ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+            ...options.headers
+        }
+    });
+    const responseText = await response.text();
+    let payload = {};
+    if (responseText) {
+        try {
+            payload = JSON.parse(responseText);
+        } catch {
+            if (response.ok) throw new Error('Google Sheets API trả về dữ liệu không hợp lệ.');
+        }
+    }
+    if (response.status === 401) {
+        googleSheetsAccessToken = '';
+        googleSheetsTokenExpiresAt = 0;
+    }
+    if (!response.ok) {
+        throw new Error(payload?.error?.message || `Google Sheets API gặp lỗi HTTP ${response.status}.`);
+    }
+    return payload;
+}
+
+function googleSheetsTabRange(tabName, cells) {
+    return `'${tabName.replace(/'/g, "''")}'!${cells}`;
+}
+
+async function ensureGoogleSheetsTab(config, tabName, accessToken, createIfMissing = false) {
+    const spreadsheetId = encodeURIComponent(config.spreadsheetId);
+    const metadata = await requestGoogleSheetsApi(
+        `spreadsheets/${spreadsheetId}?fields=sheets.properties.title`,
+        accessToken
+    );
+    if ((metadata.sheets || []).some(sheet => sheet.properties?.title === tabName)) return;
+    if (!createIfMissing) throw new Error(`Không tìm thấy trang tính “${tabName}” trong bảng tính đã cấu hình.`);
+    await requestGoogleSheetsApi(`spreadsheets/${spreadsheetId}:batchUpdate`, accessToken, {
+        method: 'POST',
+        body: JSON.stringify({ requests: [{ addSheet: { properties: { title: tabName } } }] })
+    });
+}
+
+async function importInventoryFromGoogleSheet() {
+    const config = getGoogleSheetsConfigOrOpen();
+    if (!config) return;
+    const button = document.getElementById('googleSheetsImportButton');
+    if (button) button.disabled = true;
+    try {
+        const accessToken = await getGoogleSheetsAccessToken();
+        await ensureGoogleSheetsTab(config, config.inventoryTab, accessToken);
+        const range = encodeURIComponent(googleSheetsTabRange(config.inventoryTab, 'A:Z'));
+        const result = await requestGoogleSheetsApi(
+            `spreadsheets/${encodeURIComponent(config.spreadsheetId)}/values/${range}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING`,
+            accessToken
+        );
+        const rows = result.values || [];
+        if (!rows.length) throw new Error(`Trang tính “${config.inventoryTab}” đang trống.`);
+        const csv = rows.map(row => row.map(value =>
+            `"${String(value ?? '').replace(/"/g, '""')}"`
+        ).join(',')).join('\r\n');
+        await handleInventoryImportFile({
+            currentTarget: {
+                files: [{
+                    name: `${config.inventoryTab}.csv`,
+                    text: async () => csv
+                }]
+            }
+        });
+    } catch (error) {
+        notifyFailure(`Đọc Google Sheets thất bại: ${error.message}`);
+    } finally {
+        if (button) button.disabled = false;
+    }
+}
+
 function normalizeInventoryImportHeader(value) {
     return String(value || '')
         .normalize('NFD')
@@ -4080,9 +4287,14 @@ function renderBOMProducts() {
                     <h3 class="font-bold text-slate-800 text-sm">${escapeHtml(prod.name)}</h3>
                     <p class="text-[11px] text-slate-400">${prod.items.length} cấu phần vật tư</p>
                 </div>
-                <button type="button" onclick="openBOMModal(${prod.id})" aria-label="Sửa BOM" title="Sửa BOM" class="tab-action-button text-slate-700 bg-slate-100 hover:bg-slate-200">
-                    <i class="fa-solid fa-gear mr-1"></i> Sửa BOM
-                </button>
+                <div class="flex gap-2">
+                    <button type="button" onclick="openBOMModal(${prod.id})" aria-label="Sửa BOM" title="Sửa BOM" class="tab-action-button text-slate-700 bg-slate-100 hover:bg-slate-200">
+                        <i class="fa-solid fa-gear mr-1"></i> Sửa BOM
+                    </button>
+                    <button type="button" onclick="deleteBOMProduct(this.dataset.productId)" data-product-id="${escapeHtml(String(prod.id))}" aria-label="Xóa BOM ${escapeHtml(prod.name)}" title="Xóa BOM" class="tab-action-button bom-delete-action text-red-600 bg-red-50 hover:bg-red-100">
+                        <i class="fa-solid fa-trash" aria-hidden="true"></i><span class="sr-only">Xóa</span>
+                    </button>
+                </div>
             </div>
 
             <div class="bg-slate-50 p-3 rounded-xl">
@@ -4100,6 +4312,27 @@ function renderBOMProducts() {
         renderDashboardOverview();
         renderWorkspaceReports();
     }
+}
+
+function deleteBOMProduct(productId) {
+    const product = bomProducts.find(item => String(item.id) === String(productId));
+    if (!product) {
+        notifyFailure('Không tìm thấy sản phẩm BOM cần xóa.');
+        return;
+    }
+
+    if (!confirm(`Bạn có chắc muốn xóa BOM "${product.name}"?`)) return;
+
+    bomProducts = bomProducts.filter(item => String(item.id) !== String(productId));
+    saveStateToStorage();
+    populateBOMProductSelect();
+    const calcProductSelect = document.getElementById('bomCalcProductSelect');
+    if (calcProductSelect && String(calcProductSelect.value) === String(productId)) {
+        calcProductSelect.value = '';
+        calculateBOMRequirements();
+    }
+    renderBOMProducts();
+    notifySuccess(`Đã xóa BOM "${product.name}".`);
 }
 
 function showConfiguredBOMProducts() {
@@ -4208,8 +4441,8 @@ function openBOMModal(editId = null) {
     const title = document.getElementById('bomModalTitle');
     const container = document.getElementById('bomItemsContainer');
     container.innerHTML = '';
-    document.getElementById('bomComponentSearch').value = '';
     document.getElementById('bomComponentCategory').value = 'all';
+    closeBOMComponentPickers();
 
     if (editId) {
         const prod = bomProducts.find(p => p.id === editId);
@@ -4241,8 +4474,21 @@ function addBOMRow(selectedCompId = '', qty = 1) {
     row.id = `bom-row-${rowId}`;
     row.className = "flex items-center gap-2";
     row.innerHTML = `
-        <select class="bom-comp-select flex-1 p-2 border border-slate-200 rounded-lg text-xs">
-        </select>
+        <div class="relative flex-1 min-w-0 bom-component-picker">
+            <select class="bom-comp-select hidden" aria-hidden="true" tabindex="-1"></select>
+            <button type="button" class="bom-comp-trigger flex w-full items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white p-2 text-left text-xs" aria-haspopup="listbox" aria-expanded="false" onclick="toggleBOMComponentPicker(this)">
+                <span class="bom-comp-selected-label truncate text-slate-500">-- Chọn linh kiện --</span>
+                <i class="fa-solid fa-chevron-down text-[10px] text-slate-400" aria-hidden="true"></i>
+            </button>
+            <div class="bom-component-picker-menu absolute left-0 top-full z-30 mt-1 hidden w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+                <div class="relative border-b border-slate-100 p-2">
+                    <i class="fa-solid fa-magnifying-glass absolute left-5 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden="true"></i>
+                    <input type="search" class="bom-component-picker-search w-full rounded-lg border border-slate-200 py-2 pl-8 pr-3 text-xs focus:border-brand-500 focus:outline-none" placeholder="Tìm tên hoặc nhà cung cấp..." aria-label="Tìm linh kiện trong danh sách" oninput="filterBOMComponentOptions(this)">
+                </div>
+                <div class="bom-component-options max-h-48 overflow-y-auto p-1" role="listbox"></div>
+                <p class="bom-component-match-count px-3 py-2 text-[10px] text-slate-400" aria-live="polite"></p>
+            </div>
+        </div>
         <input type="number" min="1" value="${qty}" class="bom-qty-input w-20 p-2 border border-slate-200 rounded-lg text-xs text-center" placeholder="SL">
         <button type="button" onclick="document.getElementById('bom-row-${rowId}').remove()" class="text-slate-400 hover:text-red-500 p-2">
             <i class="fa-solid fa-trash"></i>
@@ -4253,24 +4499,88 @@ function addBOMRow(selectedCompId = '', qty = 1) {
     filterBOMComponentOptions();
 }
 
-function filterBOMComponentOptions() {
-    const search = document.getElementById('bomComponentSearch')?.value || '';
-    const category = document.getElementById('bomComponentCategory')?.value || 'all';
-    document.querySelectorAll('#bomItemsContainer .bom-comp-select').forEach(select => {
-        const selectedId = select.dataset.initialized === 'true'
-            ? select.value
-            : select.dataset.selectedComponentId || '';
-        const visibleItems = getFilteredInventoryComponents(search, category);
-        const selectedItem = inventoryData.find(item => String(item.id) === String(selectedId));
-        if (selectedItem && !visibleItems.some(item => String(item.id) === String(selectedItem.id))) {
-            visibleItems.unshift(selectedItem);
-        }
+function toggleBOMComponentPicker(trigger) {
+    const picker = trigger.closest('.bom-component-picker');
+    const menu = picker.querySelector('.bom-component-picker-menu');
+    const wasOpen = !menu.classList.contains('hidden');
+    closeBOMComponentPickers();
+    if (wasOpen) return;
 
-        select.innerHTML = '<option value="">-- Chọn linh kiện --</option>' + visibleItems.map(item =>
+    menu.classList.remove('hidden');
+    trigger.setAttribute('aria-expanded', 'true');
+    const searchInput = picker.querySelector('.bom-component-picker-search');
+    filterBOMComponentOptions(searchInput);
+    searchInput.focus();
+}
+
+function closeBOMComponentPickers() {
+    document.querySelectorAll('#bomItemsContainer .bom-component-picker-menu').forEach(menu => {
+        menu.classList.add('hidden');
+        menu.closest('.bom-component-picker').querySelector('.bom-comp-trigger').setAttribute('aria-expanded', 'false');
+    });
+}
+
+function selectBOMComponentOption(optionButton) {
+    const picker = optionButton.closest('.bom-component-picker');
+    const select = picker.querySelector('.bom-comp-select');
+    const selectedId = optionButton.dataset.componentId;
+    select.value = selectedId;
+    if (!select.value) return;
+
+    picker.querySelector('.bom-comp-selected-label').textContent = optionButton.dataset.componentName;
+    picker.querySelector('.bom-comp-selected-label').classList.remove('text-slate-500');
+    picker.querySelector('.bom-comp-selected-label').classList.add('text-slate-800');
+    picker.querySelector('.bom-component-picker-search').value = '';
+    closeBOMComponentPickers();
+    handleBOMComponentSelection(select);
+}
+
+function handleBOMComponentSelection(select) {
+    if (!select.value) return;
+    const hasEmptyRow = Array.from(document.querySelectorAll('#bomItemsContainer .bom-comp-select'))
+        .some(componentSelect => !componentSelect.value);
+    if (!hasEmptyRow) addBOMRow();
+}
+
+function filterBOMComponentOptions(searchInput = null) {
+    const category = document.getElementById('bomComponentCategory')?.value || 'all';
+    const selects = searchInput
+        ? [searchInput.closest('.bom-component-picker').querySelector('.bom-comp-select')]
+        : Array.from(document.querySelectorAll('#bomItemsContainer .bom-comp-select'));
+
+    selects.forEach(select => {
+        const picker = select.closest('.bom-component-picker');
+        const search = picker.querySelector('.bom-component-picker-search').value;
+        const matchingItems = getFilteredInventoryComponents(search, category);
+        const selectedId = select.value || select.dataset.selectedComponentId || '';
+        const selectedItem = inventoryData.find(item => String(item.id) === String(selectedId));
+        const selectItems = selectedItem && !matchingItems.some(item => String(item.id) === String(selectedItem.id))
+            ? [selectedItem, ...matchingItems]
+            : matchingItems;
+
+        select.innerHTML = '<option value="">-- Chọn linh kiện --</option>' + selectItems.map(item =>
             `<option value="${escapeHtml(String(item.id))}">${escapeHtml(item.name)} · ${escapeHtml(getMaterialCategoryLabel(getMaterialCategory(item)))}</option>`
         ).join('');
         if (selectedId) select.value = String(selectedId);
-        select.dataset.initialized = 'true';
+        select.dataset.selectedComponentId = select.value;
+
+        const selectedLabel = picker.querySelector('.bom-comp-selected-label');
+        selectedLabel.textContent = selectedItem ? selectedItem.name : '-- Chọn linh kiện --';
+        selectedLabel.classList.toggle('text-slate-500', !selectedItem);
+        selectedLabel.classList.toggle('text-slate-800', Boolean(selectedItem));
+
+        const options = picker.querySelector('.bom-component-options');
+        options.innerHTML = matchingItems.length
+            ? matchingItems.map(item => `
+                <button type="button" role="option" aria-selected="${String(item.id) === String(selectedId)}" data-component-id="${escapeHtml(String(item.id))}" data-component-name="${escapeHtml(item.name)}" onclick="selectBOMComponentOption(this)" class="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 aria-selected:bg-brand-50">
+                    <span class="min-w-0 truncate">${escapeHtml(item.name)}</span>
+                    <span class="shrink-0 text-[10px] text-slate-400">${escapeHtml(getMaterialCategoryLabel(getMaterialCategory(item)))}</span>
+                </button>
+            `).join('')
+            : '<p class="px-3 py-4 text-center text-xs text-slate-400">Không tìm thấy linh kiện phù hợp.</p>';
+        picker.querySelector('.bom-component-match-count').textContent = search.trim()
+            ? `${matchingItems.length} kết quả`
+            : `${matchingItems.length} linh kiện`;
     });
 }
 
@@ -5503,6 +5813,7 @@ function setupBackdropClick() {
         }
         if (e.target.id === 'transactionComponentPickerModal') closeTransactionComponentPicker();
         if (e.target.id === 'inventoryImportModal') closeInventoryImportModal();
+        if (e.target.id === 'googleSheetsConfigModal') closeGoogleSheetsConfig();
         if (e.target.id === 'productExportModal') closeProductExportModal();
         if (e.target.id === 'transactionReceiptModal') closeTransactionReceipt();
         if (['guideContentEditorModal', 'todoEditorModal', 'noteEditorModal'].includes(e.target.id)) {
@@ -5570,6 +5881,61 @@ function exportProcurementExcel() {
     a.click();
     URL.revokeObjectURL(url);
     notifySuccess('Xuất danh sách mua hàng thành công.');
+}
+
+async function exportProcurementToGoogleSheet() {
+    const config = getGoogleSheetsConfigOrOpen();
+    if (!config) return;
+    if (!confirm(`Ghi đè nội dung các ô A:G của trang tính “${config.procurementTab}” bằng ${procurementList.length} dòng trong Danh sách mua?`)) {
+        return;
+    }
+
+    const button = document.getElementById('googleSheetsExportButton');
+    if (button) button.disabled = true;
+    try {
+        const accessToken = await getGoogleSheetsAccessToken();
+        await ensureGoogleSheetsTab(config, config.procurementTab, accessToken, true);
+        const spreadsheetId = encodeURIComponent(config.spreadsheetId);
+        const values = [[
+            'STT', 'Tên Linh Kiện', 'Đơn Vị', 'Số Lượng Cần Mua',
+            'Đơn Giá', 'Thành Tiền', 'Link Mua'
+        ]];
+        procurementList.forEach((entry, index) => {
+            const component = inventoryData.find(item => String(item.id) === String(entry.componentId));
+            const quantity = Number(entry.qtyToBuy) || 0;
+            const price = Number(entry.price) || 0;
+            values.push([
+                index + 1,
+                component?.name || '',
+                component?.unit || '',
+                quantity,
+                price,
+                quantity * price,
+                component?.supplier || ''
+            ]);
+        });
+        const writeRange = encodeURIComponent(googleSheetsTabRange(config.procurementTab, 'A1'));
+        await requestGoogleSheetsApi(
+            `spreadsheets/${spreadsheetId}/values/${writeRange}?valueInputOption=RAW`,
+            accessToken,
+            { method: 'PUT', body: JSON.stringify({ majorDimension: 'ROWS', values }) }
+        );
+        const clearRange = encodeURIComponent(googleSheetsTabRange(config.procurementTab, `A${values.length + 1}:G`));
+        try {
+            await requestGoogleSheetsApi(
+                `spreadsheets/${spreadsheetId}/values/${clearRange}:clear`,
+                accessToken,
+                { method: 'POST', body: JSON.stringify({}) }
+            );
+        } catch (error) {
+            throw new Error(`Đã ghi dữ liệu mới nhưng không xóa được các dòng cũ phía dưới: ${error.message}`);
+        }
+        notifySuccess(`Đã ghi ${procurementList.length} dòng vào Google Sheets · ${config.procurementTab}.`);
+    } catch (error) {
+        notifyFailure(`Ghi Google Sheets thất bại: ${error.message}`);
+    } finally {
+        if (button) button.disabled = false;
+    }
 }
 
 function exportPDF(sectionId) {
