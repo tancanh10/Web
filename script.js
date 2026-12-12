@@ -18,6 +18,7 @@ const STORAGE_KEY_WORKSPACE_MEMBERS = 'naphutech_workspace_members_v1';
 const STORAGE_KEY_GOOGLE_SHEETS_SPREADSHEET_ID = 'naphutech_google_sheets_spreadsheet_id_v1';
 const STORAGE_KEY_GOOGLE_SHEETS_INVENTORY_TAB = 'naphutech_google_sheets_inventory_tab_v1';
 const STORAGE_KEY_GOOGLE_SHEETS_PROCUREMENT_TAB = 'naphutech_google_sheets_procurement_tab_v1';
+const STORAGE_KEY_GOOGLE_SHEETS_BOM_TAB = 'naphutech_google_sheets_bom_tab_v1';
 const STORAGE_KEY_GOOGLE_APPS_SCRIPT_URL = 'naphutech_google_apps_script_url_v1';
 const SHARED_WORKSPACE_STORAGE_KEYS = [
     STORAGE_KEY_INV,
@@ -47,6 +48,7 @@ let googleSheetsConfig = {
     spreadsheetId: localStorage.getItem(STORAGE_KEY_GOOGLE_SHEETS_SPREADSHEET_ID) || '',
     inventoryTab: localStorage.getItem(STORAGE_KEY_GOOGLE_SHEETS_INVENTORY_TAB) || 'Kho vật tư',
     procurementTab: localStorage.getItem(STORAGE_KEY_GOOGLE_SHEETS_PROCUREMENT_TAB) || 'Danh sách mua',
+    bomTab: localStorage.getItem(STORAGE_KEY_GOOGLE_SHEETS_BOM_TAB) || 'BOM',
     appsScriptUrl: localStorage.getItem(STORAGE_KEY_GOOGLE_APPS_SCRIPT_URL) || ''
 };
 const INVENTORY_PAGE_SIZE = 5;
@@ -3453,6 +3455,7 @@ function openGoogleSheetsConfig() {
     document.getElementById('googleSheetsSpreadsheet').value = googleSheetsConfig.spreadsheetId;
     document.getElementById('googleSheetsInventoryTab').value = googleSheetsConfig.inventoryTab;
     document.getElementById('googleSheetsProcurementTab').value = googleSheetsConfig.procurementTab;
+    document.getElementById('googleSheetsBOMTab').value = googleSheetsConfig.bomTab;
     document.getElementById('googleAppsScriptUrl').value = googleSheetsConfig.appsScriptUrl;
     document.getElementById('googleSheetsConfigModal').classList.remove('hidden');
 }
@@ -3501,10 +3504,16 @@ function saveGoogleSheetsConfig(event) {
             procurementTab: normalizeGoogleSheetTabName(
                 document.getElementById('googleSheetsProcurementTab').value,
                 'Trang tính danh sách mua'
+            ),
+            bomTab: normalizeGoogleSheetTabName(
+                document.getElementById('googleSheetsBOMTab').value,
+                'Trang tính định mức BOM'
             )
         };
-        if (nextConfig.inventoryTab.toLocaleLowerCase('vi') === nextConfig.procurementTab.toLocaleLowerCase('vi')) {
-            throw new Error('Hai trang tính kho linh kiện và danh sách mua phải có tên khác nhau.');
+        const tabNames = [nextConfig.inventoryTab, nextConfig.procurementTab, nextConfig.bomTab]
+            .map(name => name.toLocaleLowerCase('vi'));
+        if (new Set(tabNames).size !== tabNames.length) {
+            throw new Error('Tên các trang tính kho, danh sách mua và BOM phải khác nhau.');
         }
     } catch (error) {
         notifyFailure(`Lưu cấu hình Google Sheets thất bại: ${error.message}`);
@@ -3515,6 +3524,7 @@ function saveGoogleSheetsConfig(event) {
         persistToLocalStorage(STORAGE_KEY_GOOGLE_SHEETS_SPREADSHEET_ID, nextConfig.spreadsheetId);
         persistToLocalStorage(STORAGE_KEY_GOOGLE_SHEETS_INVENTORY_TAB, nextConfig.inventoryTab);
         persistToLocalStorage(STORAGE_KEY_GOOGLE_SHEETS_PROCUREMENT_TAB, nextConfig.procurementTab);
+        persistToLocalStorage(STORAGE_KEY_GOOGLE_SHEETS_BOM_TAB, nextConfig.bomTab);
         persistToLocalStorage(STORAGE_KEY_GOOGLE_APPS_SCRIPT_URL, nextConfig.appsScriptUrl);
     } catch {
         return;
@@ -3582,6 +3592,102 @@ async function importInventoryFromGoogleSheet() {
         });
     } catch (error) {
         notifyFailure(`Đọc Google Sheets thất bại: ${error.message}`);
+    } finally {
+        if (button) button.disabled = false;
+    }
+}
+
+async function importBOMComponentsFromGoogleSheet() {
+    const config = getGoogleSheetsConfigOrOpen();
+    if (!config) return;
+    const productName = document.getElementById('bomProductName').value.trim();
+    if (!productName) {
+        notifyFailure('Nhập tên sản phẩm BOM trước khi tải linh kiện từ Google Sheets.');
+        document.getElementById('bomProductName').focus();
+        return;
+    }
+
+    const button = document.getElementById('bomSheetsImportButton');
+    if (button) button.disabled = true;
+    try {
+        const result = await requestGoogleAppsScript(config, {
+            action: 'read',
+            spreadsheetId: config.spreadsheetId,
+            sheetName: config.bomTab,
+            range: 'A:Z'
+        });
+        const rows = result.values || [];
+        if (rows.length < 2) throw new Error(`Trang tính “${config.bomTab}” cần hàng tiêu đề và ít nhất một dòng linh kiện.`);
+
+        const headers = rows[0].map(value => String(value || '').trim());
+        const componentColumn = findInventoryImportColumn(headers, [
+            'Tên linh kiện', 'Tên vật tư', 'Tên thành phần', 'Component', 'Component name', 'Material', 'Part name'
+        ]);
+        const quantityColumn = findInventoryImportColumn(headers, [
+            'Số lượng định mức', 'SL định mức', 'Số lượng mỗi sản phẩm', 'Số lượng', 'Định mức', 'Quantity', 'Qty', 'Qty per product'
+        ]);
+        const productColumn = findInventoryImportColumn(headers, [
+            'Tên sản phẩm', 'Sản phẩm', 'Product', 'Product name', 'BOM product'
+        ]);
+        if (componentColumn < 0 || quantityColumn < 0) {
+            throw new Error('Sheet BOM cần cột “Tên linh kiện” và “Số lượng định mức”.');
+        }
+
+        const normalizeName = value => normalizeInventoryImportHeader(value).trim();
+        const importedByComponent = new Map();
+        const skipped = [];
+        let rowsForProduct = 0;
+        rows.slice(1).forEach((row, index) => {
+            if (!row.some(value => String(value ?? '').trim())) return;
+            const rowNumber = index + 2;
+            if (productColumn >= 0) {
+                const rowProductName = String(row[productColumn] || '').trim();
+                if (!rowProductName || normalizeName(rowProductName) !== normalizeName(productName)) return;
+            }
+            rowsForProduct += 1;
+            const componentName = String(row[componentColumn] || '').trim();
+            const quantity = parseInventoryImportNumber(row[quantityColumn]);
+            if (!componentName || !Number.isInteger(quantity) || quantity < 1) {
+                skipped.push(`dòng ${rowNumber}: thiếu tên linh kiện hoặc số lượng định mức không hợp lệ`);
+                return;
+            }
+
+            const matches = inventoryData.filter(item => normalizeName(item.name) === normalizeName(componentName));
+            if (matches.length !== 1) {
+                skipped.push(matches.length
+                    ? `dòng ${rowNumber}: tên “${componentName}” khớp nhiều vật tư trong kho`
+                    : `dòng ${rowNumber}: chưa có “${componentName}” trong kho vật tư`);
+                return;
+            }
+            const componentId = String(matches[0].id);
+            importedByComponent.set(componentId, (importedByComponent.get(componentId) || 0) + quantity);
+        });
+
+        if (!rowsForProduct) {
+            throw new Error(productColumn >= 0
+                ? `Không có dòng nào trong Sheet khớp với sản phẩm “${productName}”.`
+                : 'Không tìm thấy dòng linh kiện nào trong Sheet BOM.');
+        }
+        if (!importedByComponent.size) {
+            throw new Error(`Không có linh kiện hợp lệ để thêm.${skipped.length ? ` ${skipped.slice(0, 3).join('; ')}` : ''}`);
+        }
+
+        importedByComponent.forEach((quantity, componentId) => {
+            const existingRow = [...document.querySelectorAll('#bomItemsContainer > div')]
+                .find(row => row.querySelector('.bom-comp-select')?.value === componentId);
+            if (existingRow) {
+                const quantityInput = existingRow.querySelector('.bom-qty-input');
+                quantityInput.value = String((parseInventoryImportNumber(quantityInput.value) || 0) + quantity);
+            } else {
+                addBOMRow(componentId, quantity);
+            }
+        });
+
+        const importedCount = importedByComponent.size;
+        notifySuccess(`Đã thêm ${importedCount} linh kiện vào biểu mẫu BOM “${productName}”. Nhấn “Lưu BOM” để lưu.${skipped.length ? ` Bỏ qua ${skipped.length} dòng chưa khớp hoặc không hợp lệ.` : ''}`);
+        if (skipped.length) console.warn('Một số dòng Sheet BOM chưa được nhập:', skipped);
+    } catch (error) {
+        notifyFailure(`Nhập linh kiện BOM từ Google Sheets thất bại: ${error.message}`);
     } finally {
         if (button) button.disabled = false;
     }

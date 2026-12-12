@@ -38,7 +38,7 @@ Liên kết trực tiếp dùng Google Apps Script Web App.
 7. Trong website, mở **Cấu hình Google Sheets**, nhập URL Web App và URL/ID Google Spreadsheet.
 8. Các thao tác nhập kho hoặc xuất danh sách mua sẽ đi qua Apps Script.
 
-Ứng dụng đọc trang tính kho và đưa dữ liệu vào bước xem trước; dòng trùng sẽ được bỏ qua khi xác nhận nhập. Xuất danh sách mua ghi đè trang tính đã chọn và tạo trang tính nếu chưa tồn tại.
+Ứng dụng đọc trang tính kho và đưa dữ liệu vào bước xem trước; dòng trùng sẽ được bỏ qua khi xác nhận nhập. Trong hộp thoại cấu hình BOM, nút **Nhập từ Sheet** đọc trang tính định mức; cần có cột `Tên linh kiện` và `Số lượng định mức`, có thể thêm cột `Tên sản phẩm` để chỉ lấy dòng của sản phẩm đang sửa. Tên linh kiện phải khớp duy nhất với vật tư đã có trong kho. Sau khi nhập, nhấn **Lưu BOM** để lưu cấu hình. Xuất danh sách mua ghi đè trang tính đã chọn và tạo trang tính nếu chưa tồn tại.
 
 ## Mời thành viên và đăng nhập
 
