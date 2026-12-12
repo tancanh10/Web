@@ -1,5 +1,5 @@
 [build]
-  command = "node scripts/generate-supabase-config.js || true"
+  command = "node scripts/generate-supabase-config.js"
   publish = "dist"
 
 [[headers]]
