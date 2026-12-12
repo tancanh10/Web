@@ -20,6 +20,7 @@ const STORAGE_KEY_GOOGLE_SHEETS_INVENTORY_TAB = 'naphutech_google_sheets_invento
 const STORAGE_KEY_GOOGLE_SHEETS_PROCUREMENT_TAB = 'naphutech_google_sheets_procurement_tab_v1';
 const STORAGE_KEY_GOOGLE_SHEETS_BOM_TAB = 'naphutech_google_sheets_bom_tab_v1';
 const STORAGE_KEY_GOOGLE_APPS_SCRIPT_URL = 'naphutech_google_apps_script_url_v1';
+const STORAGE_KEY_ACTIVE_TAB = 'naphutech_active_tab_v1';
 const SHARED_WORKSPACE_STORAGE_KEYS = [
     STORAGE_KEY_INV,
     STORAGE_KEY_BOM,
@@ -1985,10 +1986,15 @@ function initializeApplication() {
     renderTopbarAccount();
     renderWorkspaceProjects();
     setupBackdropClick();
-    switchTab('overview');
+    switchTab(getSavedActiveTab());
 }
 
 // ================= TƯƠNG TÁC THANH ĐẦU VÀ ĐĂNG NHẬP =================
+function getSavedActiveTab() {
+    const savedTab = localStorage.getItem(STORAGE_KEY_ACTIVE_TAB);
+    return savedTab && document.getElementById(`content-${savedTab}`) ? savedTab : 'overview';
+}
+
 function setupTopbarInteractions() {
     document.addEventListener('click', event => {
         if (!event.target.closest('.topbar-popover-wrap')) closeTopbarPopovers();
@@ -3170,6 +3176,7 @@ function switchTab(tabName) {
         activeBtn.classList.add('bg-brand-600', 'text-white');
         activeBtn.classList.remove('text-slate-300');
     }
+    persistToLocalStorage(STORAGE_KEY_ACTIVE_TAB, tabName);
 
     if (['dashboard', 'calendar', 'projects'].includes(tabName)) {
         document.getElementById('workspaceMenuContainer').classList.remove('hidden');
