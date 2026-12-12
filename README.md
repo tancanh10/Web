@@ -30,6 +30,21 @@ Không mở `index.html` trực tiếp từ ổ đĩa nữa: ứng dụng cần 
 - **Dùng tệp:** nhập kho bằng CSV/XLSX tải xuống từ Google Sheets; xuất kho hoặc danh sách mua thành CSV để mở bằng Sheets.
 - **Đồng bộ trực tiếp:** trong Kho vật tư hoặc Danh sách mua, mở **Cấu hình Google Sheets** và nhập OAuth Client ID, URL bảng tính cùng tên các trang tính. Cấu hình lưu cục bộ trên từng trình duyệt.
 
+### Phương án thay thế: Google Apps Script (khuyên dùng)
+
+Nếu OAuth trình duyệt gặp lỗi liên kết hoặc popup, dùng một Web App của Google Apps Script:
+
+1. Mở Google Sheet cần liên kết.
+2. Chọn **Extensions > Apps Script**.
+3. Dán nội dung trong [`scripts/google-apps-script.gs`](./scripts/google-apps-script.gs).
+4. Chọn **Deploy > New deployment**.
+5. Chọn loại **Web app**:
+   - Execute as: **Me**
+   - Who has access: **Anyone** hoặc **Anyone with Google account**
+6. Cấp quyền và sao chép URL kết thúc bằng `/exec`.
+7. Trong website, mở **Cấu hình Google Sheets**, nhập URL Web App và URL/ID Google Spreadsheet.
+8. Các thao tác nhập kho hoặc xuất danh sách mua sẽ đi qua Apps Script thay cho OAuth popup.
+
 Để bật đồng bộ trực tiếp, trong Google Cloud Console hãy bật **Google Sheets API**, cấu hình OAuth consent screen, tạo OAuth Client ID loại **Web application**, rồi thêm origin chính xác của ứng dụng (ví dụ `https://ten-site.netlify.app`) vào **Authorized JavaScript origins**. Không cần nhập Client Secret vào ứng dụng. Tài khoản Google cấp quyền phải có quyền chỉnh sửa bảng tính; OAuth cấp quyền đọc/ghi các bảng tính trong tài khoản, nhưng ứng dụng chỉ gọi API với bảng tính đã cấu hình. Ở chế độ kiểm thử OAuth, thêm tài khoản Google cần dùng vào danh sách test users; khi phát hành rộng rãi, Google có thể yêu cầu xác minh ứng dụng do quyền Sheets là scope nhạy cảm.
 
 Nếu cửa sổ Google OAuth không phản hồi, hãy cho phép popup và cookie bên thứ ba cho tên miền ứng dụng. Khi access token hết hạn hoặc bị từ chối, ứng dụng sẽ yêu cầu cấp quyền lại rồi thử một lần trước khi báo lỗi.
