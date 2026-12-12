@@ -1796,14 +1796,21 @@ async function apiRequest(path, options = {}) {
 
 // ================= PHIÊN ĐĂNG NHẬP VÀ KHỞI TẠO ỨNG DỤNG =================
 async function initializeSupabaseAuth() {
-    showLogin();
     const configuration = window.NAPHUTECH_SUPABASE_CONFIG;
     if (!configuration?.url || !configuration.anonKey || !window.supabase?.createClient) {
+        showLogin();
         showLoginError('Đăng nhập chưa được cấu hình. Quản trị viên cần thêm SUPABASE_URL và SUPABASE_ANON_KEY vào biến môi trường Netlify.');
         return;
     }
     try {
-        supabaseClient = window.supabase.createClient(configuration.url, configuration.anonKey);
+        supabaseClient = window.supabase.createClient(configuration.url, configuration.anonKey, {
+            auth: {
+                persistSession: true,
+                autoRefreshToken: true,
+                detectSessionInUrl: false,
+                storage: window.localStorage
+            }
+        });
         const { data, error } = await supabaseClient.auth.getSession();
         if (error) throw error;
         supabaseClient.auth.onAuthStateChange((event, session) => {
@@ -1817,8 +1824,13 @@ async function initializeSupabaseAuth() {
                 handleAuthenticatedSignOut();
             }
         });
-        if (data.session?.user) await activateAuthenticatedSession(data.session.user);
+        if (data.session?.user) {
+            await activateAuthenticatedSession(data.session.user);
+        } else {
+            showLogin();
+        }
     } catch (error) {
+        showLogin();
         showLoginError(`Không thể khởi tạo đăng nhập nhóm: ${error.message}`);
     }
 }
@@ -1846,6 +1858,7 @@ async function activateAuthenticatedSession(user) {
         } catch (error) {
             workspaceSyncEnabled = false;
             currentAuthUser = null;
+            showLogin();
             showLoginError(`Không thể tải dữ liệu nhóm: ${error.message}`);
             throw error;
         }
@@ -2030,12 +2043,14 @@ async function handleLocalLogin(event) {
 }
 
 function showLogin() {
+    document.getElementById('authRestoreView')?.classList.add('hidden');
     document.getElementById('localLoginView').classList.remove('hidden');
     document.getElementById('appShell').classList.add('hidden');
     document.getElementById('appShell').classList.remove('flex');
 }
 
 function showApplication() {
+    document.getElementById('authRestoreView')?.classList.add('hidden');
     document.getElementById('localLoginView').classList.add('hidden');
     document.getElementById('appShell').classList.remove('hidden');
     document.getElementById('appShell').classList.add('flex');
