@@ -1547,8 +1547,7 @@
                 <button type="button" class="notion-icon-action" onclick="closeGoogleSheetsConfig()" aria-label="Đóng"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
             </header>
             <div class="workspace-editor-fields">
-                <label class="workspace-field"><span>URL Google Apps Script Web App (khuyến nghị)</span><input id="googleAppsScriptUrl" type="url" autocomplete="off" placeholder="https://script.google.com/macros/s/.../exec"><small>Phương án thay thế không cần OAuth popup. Triển khai Apps Script dưới tài khoản có quyền vào Google Sheet.</small></label>
-                <label class="workspace-field"><span>OAuth Client ID</span><input id="googleSheetsClientId" type="text" autocomplete="off" placeholder="...apps.googleusercontent.com"><small>Chỉ cần nếu không dùng Google Apps Script. Không nhập Client Secret.</small></label>
+                <label class="workspace-field"><span>URL Google Apps Script Web App <b>*</b></span><input id="googleAppsScriptUrl" type="url" required autocomplete="off" placeholder="https://script.google.com/macros/s/.../exec"><small>Liên kết trực tiếp qua Apps Script; không cần đăng nhập lại trên website.</small></label>
                 <label class="workspace-field"><span>Đường dẫn hoặc ID Google Spreadsheet <b>*</b></span><input id="googleSheetsSpreadsheet" type="text" required autocomplete="off" placeholder="https://docs.google.com/spreadsheets/d/..."><small>Tài khoản Google hoặc Web App phải có quyền chỉnh sửa bảng tính này.</small></label>
                 <div class="workspace-field-grid">
                     <label class="workspace-field"><span>Trang tính kho linh kiện</span><input id="googleSheetsInventoryTab" type="text" maxlength="100" required></label>
@@ -1556,8 +1555,8 @@
                 </div>
                 <div class="inventory-import-instructions">
                     <strong><i class="fa-regular fa-circle-info" aria-hidden="true"></i> Cách liên kết khuyên dùng</strong>
-                    <p>Khuyến nghị dùng Google Apps Script Web App để tránh lỗi OAuth popup. Dán mã trong <code>scripts/google-apps-script.gs</code> vào Apps Script của Google, triển khai Web App với quyền truy cập phù hợp rồi nhập URL kết thúc bằng <code>/exec</code>. Dữ liệu nhập kho cần hàng tiêu đề, gồm cột “Tên vật tư” và “Tồn kho” hoặc “Số lượng”.</p>
-                    <small>Chế độ OAuth vẫn có thể dùng bằng OAuth Client ID, nhưng URL Apps Script nếu được nhập sẽ được ưu tiên cho cả nhập và xuất dữ liệu.</small>
+                    <p>Dán mã trong <code>scripts/google-apps-script.gs</code> vào Apps Script của Google, triển khai Web App rồi nhập URL kết thúc bằng <code>/exec</code>. Dữ liệu nhập kho cần hàng tiêu đề, gồm cột “Tên vật tư” và “Tồn kho” hoặc “Số lượng”.</p>
+                    <small>Phương án này liên kết trực tiếp hai chiều; Apps Script tự mở Sheet theo ID đã cấu hình.</small>
                 </div>
             </div>
             <footer class="workspace-editor-footer">
@@ -1605,7 +1604,6 @@
     <!-- Custom Script File -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <script src="https://accounts.google.com/gsi/client"></script>
     <script src="supabase-config.js"></script>
     <script src="script.js"></script>
 </body>

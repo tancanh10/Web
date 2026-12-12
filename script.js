@@ -15,7 +15,6 @@ const STORAGE_KEY_GUIDE_CONTENT = 'naphutech_guide_content_v1';
 const STORAGE_KEY_SHARED_TODOS = 'naphutech_shared_todos_v1';
 const STORAGE_KEY_SHARED_NOTES = 'naphutech_shared_notes_v1';
 const STORAGE_KEY_WORKSPACE_MEMBERS = 'naphutech_workspace_members_v1';
-const STORAGE_KEY_GOOGLE_SHEETS_CLIENT_ID = 'naphutech_google_sheets_client_id_v1';
 const STORAGE_KEY_GOOGLE_SHEETS_SPREADSHEET_ID = 'naphutech_google_sheets_spreadsheet_id_v1';
 const STORAGE_KEY_GOOGLE_SHEETS_INVENTORY_TAB = 'naphutech_google_sheets_inventory_tab_v1';
 const STORAGE_KEY_GOOGLE_SHEETS_PROCUREMENT_TAB = 'naphutech_google_sheets_procurement_tab_v1';
@@ -45,14 +44,11 @@ let authActivationUserId = '';
 const pendingWorkspaceStorageKeys = new Set();
 let appInitialized = false;
 let googleSheetsConfig = {
-    clientId: localStorage.getItem(STORAGE_KEY_GOOGLE_SHEETS_CLIENT_ID) || '',
     spreadsheetId: localStorage.getItem(STORAGE_KEY_GOOGLE_SHEETS_SPREADSHEET_ID) || '',
     inventoryTab: localStorage.getItem(STORAGE_KEY_GOOGLE_SHEETS_INVENTORY_TAB) || 'Kho vật tư',
     procurementTab: localStorage.getItem(STORAGE_KEY_GOOGLE_SHEETS_PROCUREMENT_TAB) || 'Danh sách mua',
     appsScriptUrl: localStorage.getItem(STORAGE_KEY_GOOGLE_APPS_SCRIPT_URL) || ''
 };
-let googleSheetsAccessToken = '';
-let googleSheetsTokenExpiresAt = 0;
 const INVENTORY_PAGE_SIZE = 5;
 const MATERIAL_CATEGORY_VALUES = ['other', 'passive', 'sensor', 'board', 'chip', 'tool'];
 let inventoryCurrentPage = 1;
@@ -1899,8 +1895,6 @@ function handleAuthenticatedSignOut() {
     currentAuthUser = null;
     activeUserName = '';
     appInitialized = false;
-    googleSheetsAccessToken = '';
-    googleSheetsTokenExpiresAt = 0;
     workspaceRealtimeChannel = null;
     window.clearTimeout(workspaceSyncTimer);
     workspaceSyncTimer = null;
@@ -3456,7 +3450,6 @@ function closeInventoryImportModal() {
 }
 
 function openGoogleSheetsConfig() {
-    document.getElementById('googleSheetsClientId').value = googleSheetsConfig.clientId;
     document.getElementById('googleSheetsSpreadsheet').value = googleSheetsConfig.spreadsheetId;
     document.getElementById('googleSheetsInventoryTab').value = googleSheetsConfig.inventoryTab;
     document.getElementById('googleSheetsProcurementTab').value = googleSheetsConfig.procurementTab;
@@ -3486,25 +3479,19 @@ function normalizeGoogleSheetTabName(value, label) {
 
 function saveGoogleSheetsConfig(event) {
     event.preventDefault();
-    const clientId = document.getElementById('googleSheetsClientId').value.trim();
     const appsScriptUrl = document.getElementById('googleAppsScriptUrl').value.trim();
-    if (clientId && !/^[\w.-]+\.apps\.googleusercontent\.com$/.test(clientId)) {
-        notifyFailure('OAuth Client ID không hợp lệ. Hãy dùng Client ID loại Web application hoặc để trống và dùng Apps Script.');
-        return;
-    }
     if (appsScriptUrl && !/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec\/?$/.test(appsScriptUrl)) {
         notifyFailure('URL Apps Script không hợp lệ. Hãy dùng URL triển khai kết thúc bằng /exec.');
         return;
     }
-    if (!appsScriptUrl && !clientId) {
-        notifyFailure('Hãy nhập URL Apps Script Web App hoặc OAuth Client ID.');
+    if (!appsScriptUrl) {
+        notifyFailure('Hãy nhập URL Google Apps Script Web App.');
         return;
     }
 
     let nextConfig;
     try {
         nextConfig = {
-            clientId,
             spreadsheetId: normalizeGoogleSpreadsheetId(document.getElementById('googleSheetsSpreadsheet').value),
             appsScriptUrl,
             inventoryTab: normalizeGoogleSheetTabName(
@@ -3525,7 +3512,6 @@ function saveGoogleSheetsConfig(event) {
     }
 
     try {
-        persistToLocalStorage(STORAGE_KEY_GOOGLE_SHEETS_CLIENT_ID, clientId);
         persistToLocalStorage(STORAGE_KEY_GOOGLE_SHEETS_SPREADSHEET_ID, nextConfig.spreadsheetId);
         persistToLocalStorage(STORAGE_KEY_GOOGLE_SHEETS_INVENTORY_TAB, nextConfig.inventoryTab);
         persistToLocalStorage(STORAGE_KEY_GOOGLE_SHEETS_PROCUREMENT_TAB, nextConfig.procurementTab);
@@ -3535,103 +3521,17 @@ function saveGoogleSheetsConfig(event) {
     }
 
     googleSheetsConfig = nextConfig;
-    googleSheetsAccessToken = '';
-    googleSheetsTokenExpiresAt = 0;
     closeGoogleSheetsConfig();
     notifySuccess('Đã lưu cấu hình Google Sheets trên trình duyệt này.');
 }
 
 function getGoogleSheetsConfigOrOpen() {
-    if (!googleSheetsConfig.spreadsheetId || (!googleSheetsConfig.appsScriptUrl && !googleSheetsConfig.clientId)) {
+    if (!googleSheetsConfig.spreadsheetId || !googleSheetsConfig.appsScriptUrl) {
         openGoogleSheetsConfig();
         notifyFailure('Hãy cấu hình Google Sheets trước khi đồng bộ.');
         return null;
     }
     return googleSheetsConfig;
-}
-
-async function getGoogleSheetsAccessToken() {
-    if (googleSheetsAccessToken && googleSheetsTokenExpiresAt > Date.now() + 60000) {
-        return googleSheetsAccessToken;
-    }
-    const oauth = window.google?.accounts?.oauth2;
-    if (!oauth) throw new Error('Không tải được Google Identity Services. Kiểm tra kết nối mạng rồi tải lại trang.');
-
-    return new Promise((resolve, reject) => {
-        let settled = false;
-        let timeoutId = 0;
-        const finish = (callback, value) => {
-            if (settled) return;
-            settled = true;
-            window.clearTimeout(timeoutId);
-            callback(value);
-        };
-        const tokenClient = oauth.initTokenClient({
-            client_id: googleSheetsConfig.clientId,
-            scope: 'https://www.googleapis.com/auth/spreadsheets',
-            callback: response => {
-                if (response.error) {
-                    finish(reject, new Error(response.error_description || `Google OAuth từ chối yêu cầu (${response.error}).`));
-                    return;
-                }
-                if (!response.access_token) {
-                    finish(reject, new Error('Google OAuth không trả về access token.'));
-                    return;
-                }
-                googleSheetsAccessToken = response.access_token;
-                googleSheetsTokenExpiresAt = Date.now() + Number(response.expires_in || 3600) * 1000;
-                finish(resolve, googleSheetsAccessToken);
-            },
-            error_callback: error => finish(reject, new Error(`Không thể mở cửa sổ Google OAuth (${error?.type || 'unknown'}).`))
-        });
-        timeoutId = window.setTimeout(() => {
-            finish(reject, new Error('Google OAuth không phản hồi. Cho phép popup và cookie bên thứ ba, sau đó thử lại.'));
-        }, 120000);
-        tokenClient.requestAccessToken({ prompt: 'consent' });
-    });
-}
-
-async function retryGoogleSheetsOperation(operation) {
-    let accessToken = await getGoogleSheetsAccessToken();
-    try {
-        return await operation(accessToken);
-    } catch (error) {
-        if (!/(401|UNAUTHENTICATED|invalid authentication credentials)/i.test(error.message || '')) {
-            throw error;
-        }
-        googleSheetsAccessToken = '';
-        googleSheetsTokenExpiresAt = 0;
-        accessToken = await getGoogleSheetsAccessToken();
-        return operation(accessToken);
-    }
-}
-
-async function requestGoogleSheetsApi(endpoint, accessToken, options = {}) {
-    const response = await fetch(`https://sheets.googleapis.com/v4/${endpoint}`, {
-        ...options,
-        headers: {
-            Authorization: `Bearer ${accessToken}`,
-            ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-            ...options.headers
-        }
-    });
-    const responseText = await response.text();
-    let payload = {};
-    if (responseText) {
-        try {
-            payload = JSON.parse(responseText);
-        } catch {
-            if (response.ok) throw new Error('Google Sheets API trả về dữ liệu không hợp lệ.');
-        }
-    }
-    if (response.status === 401) {
-        googleSheetsAccessToken = '';
-        googleSheetsTokenExpiresAt = 0;
-    }
-    if (!response.ok) {
-        throw new Error(payload?.error?.message || `Google Sheets API gặp lỗi HTTP ${response.status}.`);
-    }
-    return payload;
 }
 
 async function requestGoogleAppsScript(config, payload) {
@@ -3655,48 +3555,18 @@ async function requestGoogleAppsScript(config, payload) {
     return result;
 }
 
-function googleSheetsTabRange(tabName, cells) {
-    return `'${tabName.replace(/'/g, "''")}'!${cells}`;
-}
-
-async function ensureGoogleSheetsTab(config, tabName, accessToken, createIfMissing = false) {
-    const spreadsheetId = encodeURIComponent(config.spreadsheetId);
-    const metadata = await requestGoogleSheetsApi(
-        `spreadsheets/${spreadsheetId}?fields=sheets.properties.title`,
-        accessToken
-    );
-    if ((metadata.sheets || []).some(sheet => sheet.properties?.title === tabName)) return;
-    if (!createIfMissing) throw new Error(`Không tìm thấy trang tính “${tabName}” trong bảng tính đã cấu hình.`);
-    await requestGoogleSheetsApi(`spreadsheets/${spreadsheetId}:batchUpdate`, accessToken, {
-        method: 'POST',
-        body: JSON.stringify({ requests: [{ addSheet: { properties: { title: tabName } } }] })
-    });
-}
-
 async function importInventoryFromGoogleSheet() {
     const config = getGoogleSheetsConfigOrOpen();
     if (!config) return;
     const button = document.getElementById('googleSheetsImportButton');
     if (button) button.disabled = true;
     try {
-        let result;
-        if (config.appsScriptUrl) {
-            result = await requestGoogleAppsScript(config, {
-                action: 'read',
-                spreadsheetId: config.spreadsheetId,
-                sheetName: config.inventoryTab,
-                range: 'A:Z'
-            });
-        } else {
-            result = await retryGoogleSheetsOperation(async accessToken => {
-                await ensureGoogleSheetsTab(config, config.inventoryTab, accessToken);
-                const range = encodeURIComponent(googleSheetsTabRange(config.inventoryTab, 'A:Z'));
-                return requestGoogleSheetsApi(
-                    `spreadsheets/${encodeURIComponent(config.spreadsheetId)}/values/${range}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING`,
-                    accessToken
-                );
-            });
-        }
+        const result = await requestGoogleAppsScript(config, {
+            action: 'read',
+            spreadsheetId: config.spreadsheetId,
+            sheetName: config.inventoryTab,
+            range: 'A:Z'
+        });
         const rows = result.values || [];
         if (!rows.length) throw new Error(`Trang tính “${config.inventoryTab}” đang trống.`);
         const csv = rows.map(row => row.map(value =>
@@ -5983,36 +5853,13 @@ async function exportProcurementToGoogleSheet() {
                 component?.supplier || ''
             ]);
         });
-        if (config.appsScriptUrl) {
-            await requestGoogleAppsScript(config, {
-                action: 'write',
-                spreadsheetId: config.spreadsheetId,
-                sheetName: config.procurementTab,
-                range: 'A1',
-                values
-            });
-        } else {
-            await retryGoogleSheetsOperation(async accessToken => {
-                await ensureGoogleSheetsTab(config, config.procurementTab, accessToken, true);
-                const spreadsheetId = encodeURIComponent(config.spreadsheetId);
-                const writeRange = encodeURIComponent(googleSheetsTabRange(config.procurementTab, 'A1'));
-                await requestGoogleSheetsApi(
-                    `spreadsheets/${spreadsheetId}/values/${writeRange}?valueInputOption=RAW`,
-                    accessToken,
-                    { method: 'PUT', body: JSON.stringify({ majorDimension: 'ROWS', values }) }
-                );
-                const clearRange = encodeURIComponent(googleSheetsTabRange(config.procurementTab, `A${values.length + 1}:G`));
-                try {
-                    await requestGoogleSheetsApi(
-                        `spreadsheets/${spreadsheetId}/values/${clearRange}:clear`,
-                        accessToken,
-                        { method: 'POST' }
-                    );
-                } catch (error) {
-                    throw new Error(`Đã ghi dữ liệu mới nhưng không xóa được các dòng cũ phía dưới: ${error.message}`);
-                }
-            });
-        }
+        await requestGoogleAppsScript(config, {
+            action: 'write',
+            spreadsheetId: config.spreadsheetId,
+            sheetName: config.procurementTab,
+            range: 'A1',
+            values
+        });
         notifySuccess(`Đã ghi ${procurementList.length} dòng vào Google Sheets · ${config.procurementTab}.`);
     } catch (error) {
         notifyFailure(`Ghi Google Sheets thất bại: ${error.message}`);
